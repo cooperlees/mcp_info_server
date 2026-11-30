@@ -5,11 +5,16 @@ WORKDIR /build
 # Cache dependency builds in their own layer: compile against a dummy main.rs
 # first so `target/release/deps` is populated before any of our own source
 # (which changes far more often) is copied in.
+# Against that dummy main.rs every dependency is "unused", so this step alone
+# relaxes Cargo.toml's `unused_dependencies = "deny"`; the real Cargo.toml is
+# copied back over it below, so the real build still enforces the lint.
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir src && echo "fn main() {}" > src/main.rs \
+RUN sed -i 's/^unused_dependencies = "deny"/unused_dependencies = "allow"/' Cargo.toml \
+    && mkdir src && echo "fn main() {}" > src/main.rs \
     && cargo build --release \
     && rm -rf src
 
+COPY Cargo.toml ./
 COPY src ./src
 RUN touch src/main.rs && cargo build --release
 
