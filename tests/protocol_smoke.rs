@@ -223,6 +223,15 @@ async fn tools_list_exposes_exactly_the_seven_documented_tools_with_valid_schema
         "tool set changed - update EXPECTED_TOOLS here (and BANNER in src/main.rs, per AGENTS.md) if intentional"
     );
 
+    // SEP-2549 cache hints are 2026-07-28-only; a legacy peer must get the old
+    // result shape without them (rmcp strips them, see list_tools in mcp_server.rs).
+    for hint in ["ttlMs", "cacheScope"] {
+        assert!(
+            response["result"].get(hint).is_none(),
+            "legacy 2025-06-18 tools/list must not carry {hint}: {response}"
+        );
+    }
+
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
         assert!(
@@ -308,6 +317,19 @@ async fn stateless_2026_07_28_request_needs_no_session_and_returns_plain_json() 
     assert_eq!(
         names, expected,
         "stateless tools/list returned a different tool set than the session-based path"
+    );
+
+    // tools/list is static per build, so it advertises a 5 min public cache
+    // (TOOLS_LIST_TTL_MS in mcp_server.rs) instead of the macro default ttlMs: 0.
+    assert_eq!(
+        response["result"]["ttlMs"],
+        json!(300_000),
+        "tools/list ttlMs hint regressed: {response}"
+    );
+    assert_eq!(
+        response["result"]["cacheScope"],
+        json!("public"),
+        "tools/list cacheScope hint regressed: {response}"
     );
 }
 

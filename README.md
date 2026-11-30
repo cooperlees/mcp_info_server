@@ -146,6 +146,10 @@ have?"*, and the client will invoke `get_resume` / `list_posts` on its own.
   instead of re-fetching/re-parsing each time. Countdown data gets its own
   much shorter cache (30s TTL) instead, since `seconds_remaining` changes
   every second by design and a 45-minute-stale countdown isn't useful.
+- Client-side: on the 2026-07-28 protocol, `tools/list` carries SEP-2549
+  cache hints (`ttlMs: 300000`, `cacheScope: "public"`), since the tool set
+  only changes on a deploy, so clients can skip re-listing for 5 minutes.
+  Pre-2026-07-28 peers get the old shape, without hints.
 - HTML parsing and Markdown conversion (CPU-bound) run via
   `tokio::task::spawn_blocking` so they never stall the async runtime under
   load.
