@@ -319,11 +319,11 @@ async fn stateless_2026_07_28_request_needs_no_session_and_returns_plain_json() 
         "stateless tools/list returned a different tool set than the session-based path"
     );
 
-    // tools/list is static per build, so it advertises a 1h public cache
+    // tools/list is static per build, so it advertises a 5 min public cache
     // (TOOLS_LIST_TTL_MS in mcp_server.rs) instead of the macro default ttlMs: 0.
     assert_eq!(
         response["result"]["ttlMs"],
-        json!(3_600_000),
+        json!(300_000),
         "tools/list ttlMs hint regressed: {response}"
     );
     assert_eq!(

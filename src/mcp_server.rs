@@ -181,9 +181,9 @@ impl InfoServer {
 }
 
 /// How long clients may cache `tools/list` (SEP-2549 `ttlMs`). The tool set is
-/// fixed at build time, so it can only change on a deploy; an hour of staleness
-/// after one is fine for a server that adds a tool every few months.
-const TOOLS_LIST_TTL_MS: u64 = 60 * 60 * 1000;
+/// fixed at build time, so it only changes on a deploy. 5 min covers a client
+/// session's re-lists while keeping post-deploy staleness short.
+const TOOLS_LIST_TTL_MS: u64 = 5 * 60 * 1000;
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for InfoServer {
