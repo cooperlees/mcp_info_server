@@ -2,8 +2,12 @@ use std::future::Future;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
-use rmcp::{Json, ServerHandler, tool, tool_handler, tool_router};
+use rmcp::model::{
+    CacheScope, Implementation, ListToolsResult, PaginatedRequestParams, ResultType,
+    ServerCapabilities, ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, Json, RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use serde::Serialize;
 use tracing::Instrument;
 
@@ -176,8 +180,31 @@ impl InfoServer {
     }
 }
 
+/// How long clients may cache `tools/list` (SEP-2549 `ttlMs`). The tool set is
+/// fixed at build time, so it can only change on a deploy; an hour of staleness
+/// after one is fine for a server that adds a tool every few months.
+const TOOLS_LIST_TTL_MS: u64 = 60 * 60 * 1000;
+
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for InfoServer {
+    // Overrides the `#[tool_handler]`-generated list_tools, which hardcodes
+    // `ttlMs: 0` (never cache). rmcp >= 3.12 strips cache hints for pre-2026-07-28
+    // peers itself, so these are set unconditionally.
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        Ok(ListToolsResult {
+            result_type: Some(ResultType::COMPLETE),
+            tools: self.tool_router.list_all(),
+            meta: None,
+            next_cursor: None,
+            ttl_ms: Some(TOOLS_LIST_TTL_MS),
+            cache_scope: Some(CacheScope::Public),
+        })
+    }
+
     fn get_info(&self) -> ServerConfig {
         // ServerConfig::new() defaults server_info to rmcp's own Implementation
         // (via Implementation::from_build_env(), which resolves env!() at

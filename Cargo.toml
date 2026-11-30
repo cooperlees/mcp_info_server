@@ -1,6 +1,6 @@
 [package]
 name = "mcp_info_server"
-version = "26.11.24"
+version = "26.11.30"
 edition = "2024"
 authors = ["Cooper Ry Lees <me@cooperlees.com>"]
 license = "GPL-2.0-or-later"
@@ -8,11 +8,10 @@ repository = "https://github.com/cooperlees/mcp_info_server"
 description = "Public, unauthenticated MCP server exposing cooperlees.com's blog posts, pages, and resume"
 
 [dependencies]
-anyhow = "1.0.104"
 axum = "0.8"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde"] }
 governor = "0.10"
-hickory-resolver = "0.26.2"
+hickory-resolver = "0.26.4"
 htmd = "0.6"
 ipnet = "2"
 moka = { version = "0.12.15", features = ["future"] }
@@ -44,3 +43,8 @@ tower = { version = "0.5.3", features = ["util"] }
 strip = "symbols"
 lto = "thin"
 
+
+# Cargo's own lints (Rust 1.100+). Deny so CI fails on a dependency nothing
+# uses, instead of dependabot quietly bumping it forever (as with `anyhow`).
+[lints.cargo]
+unused_dependencies = "deny"
