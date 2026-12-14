@@ -87,6 +87,25 @@ existing helper/middleware doesn't cover a new case, extend it rather than addin
 update the metrics table in `README.md`'s Metrics section and, if it's a new cache, wire it through
 `Metrics::record_cache` the same way `state.rs`/`resume.rs` do.
 
+## Dependency upgrades: one dependency per PR
+
+Land each dependency bump as its own PR, and so its own commit on `main`, so a bad bump can be
+reverted by itself. The small commits are the point. For the weekly dependabot batch, merge each
+dependabot PR on its own and let dependabot rebase the rest after each merge. Don't open one
+combined PR that replaces them all, and don't stack this week's PR on last week's unmerged one.
+
+Only bundle bumps when they can't land apart: crates that must move in lockstep to compile (the
+`opentelemetry*` / `tracing-opentelemetry` family, `tonic` with its `tonic-*` crates), or one bump
+whose code change depends on another. When you do bundle, say why in the PR description. Keep
+these in their own PRs too, never folded into a bump:
+
+- **Adopting a new feature** from an upgraded crate (e.g. turning on a new `htmd` option), after
+  the bump it needs has landed.
+- **A broad transitive `cargo update`** (lockfile-only refresh).
+
+CalVer conflicts between these PRs aren't a reason to bundle: `ci.yml` auto-bumps the version to
+today on each PR branch, so dependabot PRs pass CI unchanged.
+
 ## Architecture
 
 ```
