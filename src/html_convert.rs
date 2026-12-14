@@ -1,5 +1,7 @@
 use std::sync::LazyLock;
 
+use htmd::HtmlToMarkdown;
+use htmd::options::Options;
 use scraper::{Html, Node, Selector, StrTendril};
 
 use crate::state::AppError;
@@ -12,6 +14,20 @@ static GOOGLE_REDIRECT_LINK: LazyLock<Selector> = LazyLock::new(|| {
 static STYLED: LazyLock<Selector> =
     LazyLock::new(|| Selector::parse("[style]").expect("valid selector"));
 
+/// One shared converter, built once. `bare_pre_as_code_block` (htmd 0.7+)
+/// fences bare `<pre>` blocks (the old WordPress classic-editor markup for
+/// config snippets: NX-OS/Quagga BGP configs, ipf rules, a hand-drawn ASCII
+/// table) instead of flattening them into prose that Markdown renderers
+/// then reflow, losing indentation and reading `<FILE>` as an HTML tag.
+static CONVERTER: LazyLock<HtmlToMarkdown> = LazyLock::new(|| {
+    HtmlToMarkdown::builder()
+        .options(Options {
+            bare_pre_as_code_block: true,
+            ..Options::default()
+        })
+        .build()
+});
+
 /// Convert an HTML fragment to Markdown, first dropping any `display: none`
 /// elements. WordPress content is the motivating case: some posts on this
 /// site embed a hidden div holding the raw, HTML-entity-escaped Markdown
@@ -22,7 +38,7 @@ static STYLED: LazyLock<Selector> =
 pub fn html_to_markdown(html: &str) -> Result<String, AppError> {
     let mut document = Html::parse_fragment(html);
     strip_hidden_elements(&mut document);
-    Ok(htmd::convert(document.root_element().inner_html())?)
+    Ok(CONVERTER.convert(document.root_element().inner_html())?)
 }
 
 /// Remove elements with an inline `display: none` style, in place.
@@ -113,6 +129,21 @@ mod tests {
         let md =
             html_to_markdown("<pre><code>echo $HOME &amp;&amp; ls ~/x_y</code></pre>").unwrap();
         assert!(md.contains("echo $HOME && ls ~/x_y"), "got: {md}");
+    }
+
+    #[test]
+    fn html_to_markdown_fences_bare_pre_blocks() {
+        // Old classic-editor posts wrap config snippets in a bare `<pre>`
+        // with no `<code>`; they must come out fenced and verbatim, with
+        // indentation and `<placeholder>` text intact.
+        let md = html_to_markdown(
+            "<p>Config:</p><pre>router bgp 65170\n  router-id 69.69.69.70\nrpm -qf &lt;FILE&gt;</pre>",
+        )
+        .unwrap();
+        assert!(
+            md.contains("```\nrouter bgp 65170\n  router-id 69.69.69.70\nrpm -qf <FILE>\n```"),
+            "got: {md}"
+        );
     }
 
     #[test]
