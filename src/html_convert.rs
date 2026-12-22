@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
 use htmd::HtmlToMarkdown;
-use htmd::options::Options;
+use htmd::options::{NestingDepthLimit, Options};
 use scraper::{Html, Node, Selector, StrTendril};
 
 use crate::state::AppError;
@@ -14,15 +14,28 @@ static GOOGLE_REDIRECT_LINK: LazyLock<Selector> = LazyLock::new(|| {
 static STYLED: LazyLock<Selector> =
     LazyLock::new(|| Selector::parse("[style]").expect("valid selector"));
 
+/// Deepest element nesting the converter will walk. Real blog posts and the
+/// resume nest a few dozen levels at most; the default (`Unlimited`) recurses
+/// once per level, and somewhere between 1,200 and 2,000 levels that
+/// overflows the 2 MiB stack of a `spawn_blocking` thread - a stack overflow
+/// aborts the whole process rather than panicking, so one pathological page
+/// would take the server down. 256 is generous for real content and far
+/// below the crash point.
+const MAX_NESTING_DEPTH: usize = 256;
+
 /// One shared converter, built once. `bare_pre_as_code_block` (htmd 0.7+)
 /// fences bare `<pre>` blocks (the old WordPress classic-editor markup for
 /// config snippets: NX-OS/Quagga BGP configs, ipf rules, a hand-drawn ASCII
 /// table) instead of flattening them into prose that Markdown renderers
 /// then reflow, losing indentation and reading `<FILE>` as an HTML tag.
+/// `nesting_depth_limit` (htmd 0.8+) rejects anything deeper than
+/// [`MAX_NESTING_DEPTH`] with an error (surfacing as
+/// `AppError::HtmlConvert`) rather than silently truncating the content.
 static CONVERTER: LazyLock<HtmlToMarkdown> = LazyLock::new(|| {
     HtmlToMarkdown::builder()
         .options(Options {
             bare_pre_as_code_block: true,
+            nesting_depth_limit: NestingDepthLimit::Error(MAX_NESTING_DEPTH),
             ..Options::default()
         })
         .build()
@@ -129,6 +142,41 @@ mod tests {
         let md =
             html_to_markdown("<pre><code>echo $HOME &amp;&amp; ls ~/x_y</code></pre>").unwrap();
         assert!(md.contains("echo $HOME && ls ~/x_y"), "got: {md}");
+    }
+
+    /// Run `html_to_markdown` on a thread with the same 2 MiB stack tokio
+    /// gives `spawn_blocking` threads, where the real conversions run.
+    fn convert_on_blocking_sized_stack(html: String) -> Result<String, AppError> {
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || html_to_markdown(&html))
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    #[test]
+    fn html_to_markdown_rejects_pathological_nesting_without_overflowing() {
+        // Without the depth limit this aborts the test binary with a stack
+        // overflow (not a catchable panic) at a few thousand levels.
+        let depth = 2_000;
+        let html = format!(
+            "{}x{}",
+            "<div><b>".repeat(depth),
+            "</b></div>".repeat(depth)
+        );
+        let err = convert_on_blocking_sized_stack(html).unwrap_err();
+        assert!(matches!(err, AppError::HtmlConvert(_)), "got: {err:?}");
+    }
+
+    #[test]
+    fn html_to_markdown_allows_realistic_nesting() {
+        // Comfortably deeper than anything real (Google Doc tables, nested
+        // lists), but under MAX_NESTING_DEPTH.
+        let depth = 100;
+        let html = format!("{}deep{}", "<div>".repeat(depth), "</div>".repeat(depth));
+        let md = convert_on_blocking_sized_stack(html).unwrap();
+        assert_eq!(md, "deep");
     }
 
     #[test]
