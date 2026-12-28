@@ -56,6 +56,10 @@ jobs:
 
       - name: cargo update
         id: update
+        env:
+          # dtolnay/rust-toolchain sets CARGO_TERM_COLOR=always; ANSI codes in
+          # update.log would stop the PR-body greps below from matching.
+          CARGO_TERM_COLOR: never
         run: |
           # --verbose also lists crates held back by semver ("Unchanged ...
           # (available: ...)"), for the PR body.
