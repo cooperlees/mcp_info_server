@@ -101,7 +101,10 @@ these in their own PRs too, never folded into a bump:
 
 - **Adopting a new feature** from an upgraded crate (e.g. turning on a new `htmd` option), after
   the bump it needs has landed.
-- **A broad transitive `cargo update`** (lockfile-only refresh).
+- **A broad transitive `cargo update`** (lockfile-only refresh). Dependabot only bumps direct
+  dependencies, so `.github/workflows/cargo-update.yml` does this every Tuesday: it opens one
+  `chore/cargo-update` PR, rebuilt from `main` and force-pushed each run (so last week's never
+  stacks). It needs the `CARGO_UPDATE_TOKEN` secret, a fine-grained PAT; see the workflow's header.
 
 CalVer conflicts between these PRs aren't a reason to bundle: `ci.yml` auto-bumps the version to
 today on each PR branch, so dependabot PRs pass CI unchanged.
