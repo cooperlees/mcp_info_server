@@ -1,0 +1,122 @@
+name: Weekly cargo update
+
+# Dependabot only bumps direct dependencies, one PR each, and it can't group
+# indirect cargo updates into one PR (a group's dependency-type only takes
+# development/production, and not for cargo). So transitive crates otherwise
+# drift until someone runs `cargo update` by hand. This opens - or refreshes -
+# the one lockfile-only PR AGENTS.md asks for ("A broad transitive cargo
+# update"), kept separate from the dependabot bumps.
+#
+# Runs Tuesday, after Monday's dependabot batch has had a day to land, so it
+# only picks up what's left. Each run rebuilds the branch from main and
+# force-pushes it, so an unmerged PR from last week is replaced, never stacked.
+#
+# Needs a CARGO_UPDATE_TOKEN repo secret: a fine-grained PAT scoped to this
+# repo only, with Contents: write and Pull requests: write. GITHUB_TOKEN can't
+# be used - this repo doesn't let Actions create PRs, and a PR or push made
+# with GITHUB_TOKEN doesn't trigger ci.yml/clippy.yml/docker.yml.
+
+on:
+  schedule:
+    - cron: "0 6 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cargo-update
+  cancel-in-progress: false
+
+env:
+  BRANCH: chore/cargo-update
+
+jobs:
+  cargo_update:
+    name: Refresh Cargo.lock
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the token secret is set
+        env:
+          TOKEN: ${{ secrets.CARGO_UPDATE_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::CARGO_UPDATE_TOKEN secret is not set - see the comment at the top of cargo-update.yml"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+          # The PAT, not GITHUB_TOKEN, so the push below triggers CI.
+          token: ${{ secrets.CARGO_UPDATE_TOKEN }}
+          persist-credentials: true
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo update
+        id: update
+        run: |
+          # --verbose also lists crates held back by semver ("Unchanged ...
+          # (available: ...)"), for the PR body.
+          cargo update --verbose 2>&1 | tee update.log
+          if git diff --quiet -- Cargo.lock; then
+            echo "Cargo.lock is already up to date."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Bump Cargo.toml version to today's CalVer (YY.M.D)
+        # Same rule as ci.yml's auto-bump (see AGENTS.md), done here so CI
+        # doesn't need to push a fixup commit onto this branch. The index is
+        # warm after `cargo update`, so `cargo update -w` can rewrite the
+        # Cargo.lock root entry without ci.yml's sed workaround.
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          expected="$(date -u +%y.%-m.%-d)"
+          actual="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          if [ "$actual" != "$expected" ]; then
+            sed -i "s/^version = \"$actual\"/version = \"$expected\"/" Cargo.toml
+            cargo update -w
+          fi
+          grep -q "^version = \"$expected\"" Cargo.toml
+
+      - name: Push branch and open or update the PR
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.CARGO_UPDATE_TOKEN }}
+        run: |
+          # Crate lines only - not "Updating crates.io index".
+          updates="$(grep -E '^ +(Updating|Downgrading) [^ ]+ v[^ ]+ -> |^ +(Adding|Removing) [^ ]+ v' update.log | sed -E 's/^ +/- /')"
+          count="$(printf '%s\n' "$updates" | grep -cE '^- (Updating|Downgrading)' || true)"
+          title="Cargo.lock: weekly cargo update ($count crates)"
+          {
+            echo "Weekly lockfile-only refresh: \`cargo update\` on main, for the transitive crates dependabot doesn't bump. Opened by \`.github/workflows/cargo-update.yml\`; each run rebuilds this branch from main and force-pushes it."
+            echo
+            echo '```'
+            printf '%s\n' "$updates"
+            echo '```'
+            unchanged="$(grep -E '^ +Unchanged .*available' update.log | sed -E 's/^ +/- /' || true)"
+            if [ -n "$unchanged" ]; then
+              echo
+              echo "Held back by semver (need a Cargo.toml change, so not in this PR):"
+              echo
+              echo '```'
+              printf '%s\n' "$unchanged"
+              echo '```'
+            fi
+          } > body.md
+
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add Cargo.toml Cargo.lock
+          git commit -m "$title"
+          git push --force origin "$BRANCH"
+
+          if [ -n "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')" ]; then
+            gh pr edit "$BRANCH" --title "$title" --body-file body.md
+          else
+            gh pr create --base main --head "$BRANCH" --title "$title" --body-file body.md
+          fi
