@@ -2,10 +2,7 @@ use std::future::Future;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{
-    CacheScope, Implementation, ListToolsResult, PaginatedRequestParams, ResultType,
-    ServerCapabilities, ServerConfig,
-};
+use rmcp::model::{CacheScope, ListToolsResult, PaginatedRequestParams, ResultType};
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, Json, RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use serde::Serialize;
@@ -185,7 +182,15 @@ impl InfoServer {
 /// session's re-lists while keeping post-deploy staleness short.
 const TOOLS_LIST_TTL_MS: u64 = 5 * 60 * 1000;
 
-#[tool_handler(router = self.tool_router)]
+// rmcp >= 3.17's generated get_info() reports this crate's own name and
+// version as serverInfo (rust-sdk#1711); before that it fell back to rmcp's
+// own identity ("rmcp 2.2.0"), so this impl had to hand-write get_info().
+// tests/protocol_smoke.rs pins serverInfo against that regression.
+#[tool_handler(
+    router = self.tool_router,
+    instructions = "Read-only access to cooperlees.com's blog posts, pages, and Cooper Lees' resume. \
+                    All content served here is already public."
+)]
 impl ServerHandler for InfoServer {
     // Overrides the `#[tool_handler]`-generated list_tools, which hardcodes
     // `ttlMs: 0` (never cache). rmcp >= 3.12 strips cache hints for pre-2026-07-28
@@ -204,27 +209,26 @@ impl ServerHandler for InfoServer {
             cache_scope: Some(CacheScope::Public),
         })
     }
-
-    fn get_info(&self) -> ServerConfig {
-        // ServerConfig::new() defaults server_info to rmcp's own Implementation
-        // (via Implementation::from_build_env(), which resolves env!() at
-        // rmcp's compile time, not ours) - without this override, clients see
-        // "connected to: rmcp 2.2.0" instead of this server's own identity.
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new(
-                env!("CARGO_PKG_NAME"),
-                env!("CARGO_PKG_VERSION"),
-            ))
-            .with_instructions(
-                "Read-only access to cooperlees.com's blog posts, pages, and Cooper Lees' resume. \
-                 All content served here is already public.",
-            )
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn get_info_reports_this_crate_not_rmcp() {
+        let info = test_server().get_info();
+        assert_eq!(info.server_info.name, env!("CARGO_CRATE_NAME"));
+        assert_eq!(info.server_info.version, env!("CARGO_PKG_VERSION"));
+        assert!(info.capabilities.tools.is_some());
+        assert!(
+            info.instructions
+                .as_deref()
+                .is_some_and(|i| i.contains("already public")),
+            "instructions missing: {:?}",
+            info.instructions
+        );
+    }
 
     fn test_server() -> InfoServer {
         InfoServer::new(
